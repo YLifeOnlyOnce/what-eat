@@ -1,0 +1,43 @@
+:root {
+  --bg: #fff8f3;
+  --card-bg: rgba(255, 255, 255, 0.88);
+  --card-border: rgba(0, 0, 0, 0.08);
+  --text-1: rgba(23, 16, 12, 0.92);
+  --text-2: rgba(23, 16, 12, 0.66);
+  --brand: #ff6a3d;
+  --brand-soft: rgba(255, 106, 61, 0.12);
+  --shadow-sm: 0 6px 18px rgba(26, 14, 6, 0.06);
+
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--text-1);
+  background: var(--bg);
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button {
+  font: inherit;
+}
