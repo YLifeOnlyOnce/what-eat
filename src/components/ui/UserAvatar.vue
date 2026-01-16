@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import { useUserProfileStore } from '../../stores/userProfiles'
+import { resolveAvatarUrl } from '../../utils/avatarCatalog'
+
 const props = withDefaults(
   defineProps<{
     userId: string
@@ -10,6 +13,8 @@ const props = withDefaults(
     size: 24,
   }
 )
+
+const profiles = useUserProfileStore()
 
 function hashToHue(input: string): number {
   let h = 0
@@ -34,6 +39,11 @@ const avatarStyle = computed(() => {
   }
 })
 
+const avatarUrl = computed(() => {
+  const avatarId = profiles.resolveAvatarId(props.userId)
+  return resolveAvatarUrl(avatarId)
+})
+
 const text = computed(() => {
   const id = (props.userId ?? '').trim()
   if (!id) return '?'
@@ -46,8 +56,9 @@ const text = computed(() => {
 </script>
 
 <template>
-  <div class="avatar" :style="avatarStyle" :title="props.userId" aria-hidden="true">
-    {{ text }}
+  <div class="avatar" :style="avatarStyle" aria-hidden="true">
+    <img v-if="avatarUrl" class="img" :src="avatarUrl" alt="" draggable="false" />
+    <span v-else>{{ text }}</span>
   </div>
 </template>
 
@@ -61,5 +72,12 @@ const text = computed(() => {
   font-weight: 850;
   line-height: 1;
   user-select: none;
+  overflow: hidden;
+}
+
+.img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 </style>

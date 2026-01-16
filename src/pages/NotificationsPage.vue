@@ -4,20 +4,71 @@ import { useRouter } from 'vue-router'
 
 import AppCard from '../components/ui/AppCard.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
+import { useUserLabel } from '../composables/useUserLabel'
+import type { Notification } from '../domain/models'
+import { useFamilyStore } from '../stores/family'
+import { useMemberAliasStore } from '../stores/memberAliases'
 import { useNotificationStore } from '../stores/notifications'
 import { useSessionStore } from '../stores/session'
 
 const router = useRouter()
 const session = useSessionStore()
+const families = useFamilyStore()
+const aliases = useMemberAliasStore()
 const notifications = useNotificationStore()
+const { label: userLabel, ensureLoaded: ensureUserLabelsLoaded } = useUserLabel()
 
 const hasUnread = computed(() => notifications.unreadCount > 0)
+const readCount = computed(() => notifications.items.filter((n) => !!n.readAt).length)
+
+function familyDisplayName(n: Notification): string | null {
+  const payload = (n.payload ?? {}) as Record<string, unknown>
+  const familyId = (payload.familyId as string | undefined) ?? null
+  if (!familyId) return null
+
+  const fromPayload = (payload.familyName as string | undefined) ?? null
+  if (fromPayload) return fromPayload
+
+  const match = families.myFamilies.find((f) => f.id === familyId) ?? null
+  return match?.name ?? familyId
+}
+
+function dishCreatedByUserId(n: Notification): string | null {
+  const payload = (n.payload ?? {}) as Record<string, unknown>
+  return (payload.createdByUserId as string | undefined) ?? null
+}
+
+function dishCreatedByDisplayName(n: Notification): string | null {
+  const userId = dishCreatedByUserId(n)
+  if (!userId) return null
+
+  const payload = (n.payload ?? {}) as Record<string, unknown>
+  const familyId = (payload.familyId as string | undefined) ?? null
+  return userLabel(userId, { familyId })
+}
 
 watch(
   () => session.initialized,
   async (ready) => {
     if (!ready) return
+    // Needed to render richer notification content such as "which family this belongs to".
+    await families.loadMyFamilies()
+    // Preload aliases for all my families so notification content can show names instead of raw userId.
+    await Promise.all(families.myFamilies.map((f) => aliases.loadAliases(f.id)))
     await notifications.loadNotifications('ALL')
+
+    // Best-effort: preload global display names for users referenced in notifications (so we can fall back to it).
+    const userIds: string[] = []
+    for (const n of notifications.items) {
+      if (n.type !== 'DISH_CREATED') continue
+      const payload = (n.payload ?? {}) as Record<string, unknown>
+      const createdByUserId = payload.createdByUserId
+      if (typeof createdByUserId === 'string' && createdByUserId) userIds.push(createdByUserId)
+    }
+    if (userIds.length > 0) {
+      // Global-only preload: we only need displayName fallback here.
+      await ensureUserLabelsLoaded(userIds, null)
+    }
   },
   { immediate: true }
 )
@@ -36,6 +87,9 @@ async function onOpen(id: string) {
 
   if (familyId && familyId !== session.currentFamilyId) {
     await session.switchFamily(familyId)
+  }
+  if (familyId) {
+    await aliases.loadAliases(familyId)
   }
 
   if (n.type === 'DISH_CREATED' && dishId) {
@@ -70,13 +124,32 @@ async function onOpen(id: string) {
     }
   }
 }
+
+async function onDelete(id: string) {
+  if (notifications.loading) return
+  const ok = window.confirm('确认删除这条通知吗？（仅对你自己生效）')
+  if (!ok) return
+  await notifications.deleteNotification(id)
+}
+
+// Keep handler for future per-notification delete UI (e.g. swipe actions).
+// Referencing it avoids vue-tsc TS6133 when the delete button is hidden in the template.
+void onDelete
+
+async function onDeleteAllRead() {
+  if (notifications.loading) return
+  if (readCount.value <= 0) return
+  const ok = window.confirm(`确认删除全部已读通知吗？（将删除 ${readCount.value} 条，仅对你自己生效）`)
+  if (!ok) return
+  await notifications.deleteAllRead()
+}
 </script>
 
 <template>
   <div class="page">
     <header class="top">
       <div class="title">通知</div>
-      <div class="sub">v0.1 仅站内通知，优先覆盖“加入家庭申请/审批”链路。</div>
+      <div class="sub">v0.1 仅站内通知：加入家庭、投票、菜品上新等。</div>
     </header>
 
     <AppCard title="站内通知" :subtitle="hasUnread ? `未读：${notifications.unreadCount}` : '暂无未读'">
@@ -84,9 +157,14 @@ async function onOpen(id: string) {
 
       <div v-else-if="notifications.errorMessage" class="placeholder">{{ notifications.errorMessage }}</div>
 
-      <EmptyState v-else-if="notifications.items.length === 0" title="暂无通知" description="v0.1 只覆盖加入家庭相关通知。" />
+      <EmptyState v-else-if="notifications.items.length === 0" title="暂无通知" description="后续会继续补充通知类型与更丰富的内容展示。" />
 
       <div v-else class="list">
+        <div class="tools">
+          <button class="headerBtn" type="button" :disabled="notifications.loading || readCount <= 0" @click="onDeleteAllRead">
+            删除已读({{ readCount }})
+          </button>
+        </div>
         <button
           v-for="n in notifications.items"
           :key="n.id"
@@ -95,10 +173,14 @@ async function onOpen(id: string) {
           :class="{ unread: !n.readAt }"
           @click="onOpen(n.id)"
         >
+        <!-- 不需要单独提供删除按钮，只提供一个整体删除已读即可 -->
+        <!-- <span class="itemDelete" @click.stop="onDelete(n.id)">删除</span> -->
           <div class="row">
             <div class="itemTitle">{{ n.title }}</div>
             <div class="badge" v-if="!n.readAt">未读</div>
           </div>
+          <div v-if="familyDisplayName(n)" class="meta">家庭：{{ familyDisplayName(n) }}</div>
+          <div v-if="n.type === 'DISH_CREATED' && dishCreatedByDisplayName(n)" class="meta">上新人：{{ dishCreatedByDisplayName(n) }}</div>
           <div class="time">{{ n.createdAt }}</div>
         </button>
       </div>
@@ -135,6 +217,25 @@ async function onOpen(id: string) {
   line-height: 18px;
 }
 
+.tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.headerBtn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: rgba(0, 0, 0, 0.03);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.headerBtn:disabled {
+  opacity: 0.55;
+}
+
 .list {
   display: grid;
   gap: 10px;
@@ -142,6 +243,7 @@ async function onOpen(id: string) {
 
 .item {
   text-align: left;
+  position: relative;
   border-radius: 14px;
   border: 1px solid var(--card-border);
   background: rgba(255, 255, 255, 0.72);
@@ -151,6 +253,21 @@ async function onOpen(id: string) {
 .item.unread {
   background: var(--brand-soft);
   border-color: rgba(255, 106, 61, 0.35);
+}
+
+.itemDelete {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(180, 35, 24, 0.25);
+  background: rgba(180, 35, 24, 0.06);
+  color: rgba(180, 35, 24, 0.95);
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
 }
 
 .row {
@@ -163,9 +280,14 @@ async function onOpen(id: string) {
 .itemTitle {
   font-weight: 750;
   color: var(--text-1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .badge {
+  flex: 0 0 auto;
   font-size: 12px;
   font-weight: 750;
   padding: 2px 8px;
@@ -176,6 +298,12 @@ async function onOpen(id: string) {
 }
 
 .time {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.meta {
   margin-top: 6px;
   font-size: 12px;
   color: var(--text-2);

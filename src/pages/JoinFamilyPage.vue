@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppCard from '../components/ui/AppCard.vue'
+import { useUserLabel } from '../composables/useUserLabel'
 import { useFamilyStore } from '../stores/family'
 import { useNotificationStore } from '../stores/notifications'
 import { useSessionStore } from '../stores/session'
@@ -11,6 +12,23 @@ const router = useRouter()
 const session = useSessionStore()
 const families = useFamilyStore()
 const notifications = useNotificationStore()
+const { label: userLabel, ensureLoaded: ensureUserLabelsLoaded } = useUserLabel()
+
+const currentUserLabel = computed(() => {
+  if (!session.userId) return '-'
+  // Join page is not a "family context" page, so it should show global display name fallback.
+  return userLabel(session.userId, { familyId: null, markMe: false })
+})
+
+watch(
+  () => session.initialized,
+  async (ready) => {
+    if (!ready) return
+    if (!session.userId) return
+    await ensureUserLabelsLoaded([session.userId], null)
+  },
+  { immediate: true }
+)
 
 const familyCode = ref('')
 const note = ref('')
@@ -61,7 +79,7 @@ async function onSubmit() {
 
     <AppCard title="当前状态" subtitle="申请提交后，请等待家庭管理员审批。">
       <div class="meta">
-        <div class="chip">当前用户：{{ session.userId ?? '-' }}</div>
+        <div class="chip">当前用户：{{ currentUserLabel }}</div>
         <div class="chip">当前家庭：{{ session.currentFamilyId ?? '未选择' }}</div>
       </div>
       <div class="hint">审批结果会以站内通知的方式发送到「通知」里。</div>
@@ -177,4 +195,3 @@ async function onSubmit() {
   line-height: 18px;
 }
 </style>
-

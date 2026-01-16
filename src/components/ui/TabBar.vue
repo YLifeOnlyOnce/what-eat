@@ -8,28 +8,42 @@ type Tab = {
   to: string
   label: string
   icon: string
+  showDot?: boolean
 }
 
+// Keep tab icons ASCII-only to avoid emoji encoding issues on Windows terminals/editors.
 const tabs: Tab[] = [
   { to: '/', label: '家庭', icon: '🏠' },
   { to: '/dishes', label: '菜品', icon: '🍜' },
   { to: '/calendar', label: '日历', icon: '🗓️' },
-  { to: '/notifications', label: '通知', icon: '🔔' },
+  { to: '/votes', label: '投票', icon: '🗳️' },
+  { to: '/notifications', label: '通知', icon: '🔔', showDot: true },
 ]
 
 const route = useRoute()
 const currentPath = computed(() => route.path)
-
 const notifications = useNotificationStore()
 
 function isActive(tabTo: string) {
-  if (tabTo === '/') return currentPath.value === '/'
+  if (tabTo === '/') {
+    // Treat family-related routes as "Home/Family" tab active.
+    return (
+      currentPath.value === '/' ||
+      currentPath.value.startsWith('/families') ||
+      currentPath.value.startsWith('/family/') ||
+      currentPath.value.startsWith('/join')
+    )
+  }
   return currentPath.value === tabTo || currentPath.value.startsWith(`${tabTo}/`)
 }
 </script>
 
 <template>
-  <nav class="tabbar" aria-label="主导航">
+  <nav
+    class="tabbar"
+    aria-label="主导航"
+    :style="{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }"
+  >
     <RouterLink
       v-for="tab in tabs"
       :key="tab.to"
@@ -39,7 +53,7 @@ function isActive(tabTo: string) {
     >
       <span class="icon" aria-hidden="true">
         {{ tab.icon }}
-        <span v-if="tab.to === '/notifications' && notifications.unreadCount > 0" class="dot" aria-hidden="true" />
+        <span v-if="tab.showDot && notifications.unreadCount > 0" class="dot" aria-hidden="true" />
       </span>
       <span class="label">{{ tab.label }}</span>
     </RouterLink>
@@ -57,7 +71,6 @@ function isActive(tabTo: string) {
   backdrop-filter: blur(16px);
   border-top: 1px solid var(--card-border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
   z-index: 50;
 }

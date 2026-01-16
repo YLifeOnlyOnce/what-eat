@@ -49,9 +49,12 @@ export type DishRating = {
   familyId: ID
   dishId: ID
   userId: ID
+  // 评分是“按次”的：对应 cooked 的那条 DayDish 记录（不是菜品一次性评分）。
+  dayDishId: ID
+  // cooked 所属日期（用于在菜品详情里回溯“哪天做的这次”）。
+  date: ISODate
   stars: StarRating
   comment?: string
-  dayDishId?: ID
   createdAt: ISODateTime
   updatedAt: ISODateTime
 }
@@ -138,5 +141,7 @@ export type Notification = {
   title: string
   createdAt: ISODateTime
   readAt: ISODateTime | null
+  // Soft delete (user-scoped): keep record for possible restore/audit; hide from default lists.
+  deletedAt: ISODateTime | null
   payload: Record<string, unknown>
 }

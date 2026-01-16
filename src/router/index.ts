@@ -6,16 +6,19 @@ import DishCreatePage from '../pages/DishCreatePage.vue'
 import DishDetailPage from '../pages/DishDetailPage.vue'
 import DishEditPage from '../pages/DishEditPage.vue'
 import DishesPage from '../pages/DishesPage.vue'
+import FamilySelectPage from '../pages/FamilySelectPage.vue'
 import FamilyDetailPage from '../pages/FamilyDetailPage.vue'
 import HomePage from '../pages/HomePage.vue'
 import JoinFamilyPage from '../pages/JoinFamilyPage.vue'
 import NotificationsPage from '../pages/NotificationsPage.vue'
+import SettingsPage from '../pages/SettingsPage.vue'
 import VoteCreatePage from '../pages/VoteCreatePage.vue'
 import VoteDetailPage from '../pages/VoteDetailPage.vue'
 import VotesPage from '../pages/VotesPage.vue'
 
 export const routes = [
   { path: '/', name: 'home', component: HomePage },
+  { path: '/families', name: 'familySelect', component: FamilySelectPage },
   { path: '/join', name: 'join', component: JoinFamilyPage },
   { path: '/family/:familyId', name: 'family', component: FamilyDetailPage, props: true },
   { path: '/dishes', name: 'dishes', component: DishesPage },
@@ -28,6 +31,7 @@ export const routes = [
   { path: '/votes/new', name: 'voteNew', component: VoteCreatePage },
   { path: '/votes/:voteId', name: 'voteDetail', component: VoteDetailPage, props: true },
   { path: '/notifications', name: 'notifications', component: NotificationsPage },
+  { path: '/settings', name: 'settings', component: SettingsPage },
 ]
 
 export const router = createRouter({

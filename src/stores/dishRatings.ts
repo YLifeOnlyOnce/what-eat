@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 
-import type { DishRating, ID, StarRating } from '../domain/models'
+import type { DishRating, ID, ISODate, StarRating } from '../domain/models'
 import { dishRatingRepo } from '../services/repositories/dishRatingRepo'
 import { useSessionStore } from './session'
 
@@ -46,8 +46,17 @@ export const useDishRatingsStore = defineStore('dishRatings', {
       return (dishId: ID): DishRatingSummary => summarize(this.getDishRatings(dishId))
     },
 
-    getMyDishRating(state) {
-      return (dishId: ID, userId: ID): DishRating | null => state.items.find((r) => r.dishId === dishId && r.userId === userId) ?? null
+    getMyCookedDishRating(state) {
+      return (dayDishId: ID, userId: ID): DishRating | null =>
+        state.items.find((r) => r.dayDishId === dayDishId && r.userId === userId) ?? null
+    },
+
+    getMyLatestDishRating(state) {
+      return (dishId: ID, userId: ID): DishRating | null => {
+        const mine = state.items.filter((r) => r.dishId === dishId && r.userId === userId)
+        if (mine.length <= 0) return null
+        return mine.reduce((latest, cur) => (latest.updatedAt >= cur.updatedAt ? latest : cur))
+      }
     },
   },
 
@@ -78,7 +87,7 @@ export const useDishRatingsStore = defineStore('dishRatings', {
       }
     },
 
-    async setMyRating(input: { dishId: ID; stars: number; comment?: string; dayDishId?: ID }) {
+    async setMyRating(input: { dishId: ID; dayDishId: ID; date: ISODate; stars: number; comment?: string }) {
       const session = useSessionStore()
       if (!session.currentFamilyId) throw new Error('请先选择家庭')
       if (!session.userId) throw new Error('未初始化用户信息')
@@ -86,15 +95,16 @@ export const useDishRatingsStore = defineStore('dishRatings', {
       this.loading = true
       this.errorMessage = null
       try {
-        const updated = await dishRatingRepo.setMyDishRating(session.currentFamilyId, {
+        const updated = await dishRatingRepo.setMyCookedDishRating(session.currentFamilyId, {
           dishId: input.dishId,
+          dayDishId: input.dayDishId,
+          date: input.date,
           userId: session.userId,
           stars: input.stars,
           comment: input.comment,
-          dayDishId: input.dayDishId,
         })
 
-        const index = this.items.findIndex((r) => r.dishId === updated.dishId && r.userId === updated.userId)
+        const index = this.items.findIndex((r) => r.id === updated.id)
         if (index >= 0) {
           const next = [...this.items]
           next[index] = updated
@@ -113,7 +123,7 @@ export const useDishRatingsStore = defineStore('dishRatings', {
       }
     },
 
-    async removeMyRating(dishId: ID) {
+    async removeMyRating(dayDishId: ID) {
       const session = useSessionStore()
       if (!session.currentFamilyId) throw new Error('请先选择家庭')
       if (!session.userId) throw new Error('未初始化用户信息')
@@ -121,8 +131,26 @@ export const useDishRatingsStore = defineStore('dishRatings', {
       this.loading = true
       this.errorMessage = null
       try {
-        await dishRatingRepo.removeMyDishRating(session.currentFamilyId, dishId, session.userId)
-        this.items = this.items.filter((r) => !(r.dishId === dishId && r.userId === session.userId))
+        await dishRatingRepo.removeMyCookedDishRating(session.currentFamilyId, dayDishId, session.userId)
+        this.items = this.items.filter((r) => !(r.dayDishId === dayDishId && r.userId === session.userId))
+        this.activeFamilyId = session.currentFamilyId
+      } catch (error) {
+        this.errorMessage = error instanceof Error ? error.message : '操作失败'
+        throw error
+      } finally {
+        this.loading = false
+      }
+    },
+
+    async removeRatingsByDayDishId(dayDishId: ID) {
+      const session = useSessionStore()
+      if (!session.currentFamilyId) throw new Error('请先选择家庭')
+
+      this.loading = true
+      this.errorMessage = null
+      try {
+        await dishRatingRepo.removeRatingsByDayDishId(session.currentFamilyId, dayDishId)
+        this.items = this.items.filter((r) => r.dayDishId !== dayDishId)
         this.activeFamilyId = session.currentFamilyId
       } catch (error) {
         this.errorMessage = error instanceof Error ? error.message : '操作失败'

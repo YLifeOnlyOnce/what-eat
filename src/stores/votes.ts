@@ -29,6 +29,7 @@ export type VoteWithStats = {
 function countByOption(ballots: VoteBallot[]): Record<ID, number> {
   const map: Record<ID, number> = {}
   for (const b of ballots) {
+    // 防止脏数据：同一次投票里 optionIds 重复
     const unique = [...new Set(b.optionIds ?? [])]
     for (const optionId of unique) {
       map[optionId] = (map[optionId] ?? 0) + 1
@@ -43,24 +44,34 @@ function isPast(deadlineAt: string, now = new Date()): boolean {
   return d.getTime() <= now.getTime()
 }
 
-function pickTopDishIds(options: VoteOption[], counts: Record<ID, number>, size: number): ID[] {
-  const sorted = [...options].sort((a, b) => {
-    const diff = (counts[b.id] ?? 0) - (counts[a.id] ?? 0)
-    if (diff !== 0) return diff
-    return a.id < b.id ? -1 : 1
-  })
-  return sorted.slice(0, Math.max(1, size)).map((o) => o.dishId)
-}
-
 async function notifyAllFamilyMembers(
   familyId: ID,
   input: { type: 'VOTE_OPENED' | 'VOTE_CLOSED' | 'VOTE_RESULT_PUBLISHED'; title: string; payload: Record<string, unknown> }
 ): Promise<void> {
+  const familyName = (await familyRepo.getFamily(familyId))?.name ?? familyId
+
+  // Enrich payload so notification list can show which family this is for (helps multi-family users).
+  const payload = { ...input.payload, familyId, familyName }
+
+  // 统一标题展示：【家庭】xxx（避免多家庭用户分不清）
+  const title = input.title.startsWith('【') ? input.title : `【${familyName}】${input.title}`
+
   const members = await familyRepo.listMembers(familyId)
   const userIds = members.map((m) => m.userId)
-  await Promise.all(
-    userIds.map((userId) => notificationRepo.create(userId, { type: input.type, title: input.title, payload: input.payload }))
-  )
+  await Promise.all(userIds.map((userId) => notificationRepo.create(userId, { type: input.type, title, payload })))
+}
+
+async function assertCanManageVotes(familyId: ID, userId: ID): Promise<void> {
+  const families = await familyRepo.listMyFamilies(userId)
+  const me = families.find((f) => f.id === familyId) ?? null
+  if (!me) throw new Error('你不是该家庭成员')
+  if (me.myRole !== 'OWNER' && me.myRole !== 'ADMIN') throw new Error('无权限管理投票（仅 Owner/Admin）')
+}
+
+async function assertIsFamilyMember(familyId: ID, userId: ID): Promise<void> {
+  const families = await familyRepo.listMyFamilies(userId)
+  const me = families.find((f) => f.id === familyId) ?? null
+  if (!me) throw new Error('你不是该家庭成员')
 }
 
 export const useVoteStore = defineStore('votes', {
@@ -89,20 +100,16 @@ export const useVoteStore = defineStore('votes', {
         const votesRaw = await voteRepo.listVotes(session.currentFamilyId)
         let changed = false
 
+        // Auto-close is triggered on refresh/entry. Generating the plan is a separate step (Owner/Admin chooses).
         for (const v of votesRaw) {
           if (v.status !== 'OPEN') continue
           if (!isPast(v.deadlineAt)) continue
 
           await voteRepo.closeVote(session.currentFamilyId, v.id)
-
-          const ballots = await voteRepo.listBallots(v.id)
-          const counts = countByOption(ballots)
-          const top = pickTopDishIds(v.options, counts, 3)
-          await dayRepo.setPlannedFromVote(session.currentFamilyId, v.targetDate, { voteId: v.id, dishIds: top })
           await notifyAllFamilyMembers(session.currentFamilyId, {
-            type: 'VOTE_RESULT_PUBLISHED',
-            title: `投票结果已出炉：${v.targetDate}`,
-            payload: { familyId: session.currentFamilyId, voteId: v.id, targetDate: v.targetDate, topDishIds: top },
+            type: 'VOTE_CLOSED',
+            title: `投票已截止：${v.targetDate}`,
+            payload: { familyId: session.currentFamilyId, voteId: v.id, targetDate: v.targetDate, deadlineAt: v.deadlineAt },
           })
           changed = true
         }
@@ -153,6 +160,11 @@ export const useVoteStore = defineStore('votes', {
         const before = await voteRepo.getVote(session.currentFamilyId, voteId)
         if (before && before.status === 'OPEN' && isPast(before.deadlineAt)) {
           await voteRepo.closeVote(session.currentFamilyId, voteId)
+          await notifyAllFamilyMembers(session.currentFamilyId, {
+            type: 'VOTE_CLOSED',
+            title: `投票已截止：${before.targetDate}`,
+            payload: { familyId: session.currentFamilyId, voteId: voteId, targetDate: before.targetDate, deadlineAt: before.deadlineAt },
+          })
         }
 
         const vote = await voteRepo.getVote(session.currentFamilyId, voteId)
@@ -164,19 +176,6 @@ export const useVoteStore = defineStore('votes', {
         const ballots = await voteRepo.listBallots(voteId)
         const counts = countByOption(ballots)
         const myBallot = session.userId ? ballots.find((b) => b.userId === session.userId) ?? null : null
-
-        if (vote.status === 'CLOSED') {
-          const existingPlan = await dayRepo.getDayRecord(session.currentFamilyId, vote.targetDate)
-          if (existingPlan?.votePlanSourceVoteId !== voteId) {
-            const top = pickTopDishIds(vote.options, counts, 3)
-            await dayRepo.setPlannedFromVote(session.currentFamilyId, vote.targetDate, { voteId, dishIds: top })
-            await notifyAllFamilyMembers(session.currentFamilyId, {
-              type: 'VOTE_RESULT_PUBLISHED',
-              title: `投票结果已出炉：${vote.targetDate}`,
-              payload: { familyId: session.currentFamilyId, voteId: voteId, targetDate: vote.targetDate, topDishIds: top },
-            })
-          }
-        }
 
         const options: VoteWithStats['options'] = []
         for (const o of vote.options) {
@@ -214,12 +213,16 @@ export const useVoteStore = defineStore('votes', {
       this.loading = true
       this.errorMessage = null
       try {
+        // Requirement: any family member can initiate a vote.
+        await assertIsFamilyMember(session.currentFamilyId, session.userId)
+
         const vote = await voteRepo.createVote(session.currentFamilyId, {
           createdByUserId: session.userId,
           targetDate: input.targetDate,
           deadlineAt: input.deadlineAt,
           dishIds: input.dishIds,
         })
+
         await notifyAllFamilyMembers(session.currentFamilyId, {
           type: 'VOTE_OPENED',
           title: `投票已发起：${input.targetDate}`,
@@ -254,30 +257,25 @@ export const useVoteStore = defineStore('votes', {
       }
     },
 
-    async closeAndGeneratePlan(voteId: ID, optionsCount = 3) {
+    async closeVote(voteId: ID) {
       const session = useSessionStore()
       if (!session.currentFamilyId) throw new Error('请先选择家庭')
+      if (!session.userId) throw new Error('未初始化用户信息')
 
       this.loading = true
       this.errorMessage = null
       try {
+        await assertCanManageVotes(session.currentFamilyId, session.userId)
+
         const before = await voteRepo.getVote(session.currentFamilyId, voteId)
         const wasOpen = before?.status === 'OPEN'
         const closed = await voteRepo.closeVote(session.currentFamilyId, voteId)
-        const ballots = await voteRepo.listBallots(voteId)
-        const counts = countByOption(ballots)
 
-        const vote = await voteRepo.getVote(session.currentFamilyId, voteId)
-        if (!vote) throw new Error('未找到该投票')
-
-        const top = pickTopDishIds(vote.options, counts, optionsCount)
-        await dayRepo.setPlannedFromVote(session.currentFamilyId, vote.targetDate, { voteId: voteId, dishIds: top })
-
-        if (wasOpen) {
+        if (wasOpen && before) {
           await notifyAllFamilyMembers(session.currentFamilyId, {
-            type: 'VOTE_RESULT_PUBLISHED',
-            title: `投票结果已出炉：${vote.targetDate}`,
-            payload: { familyId: session.currentFamilyId, voteId: voteId, targetDate: vote.targetDate, topDishIds: top },
+            type: 'VOTE_CLOSED',
+            title: `投票已截止：${before.targetDate}`,
+            payload: { familyId: session.currentFamilyId, voteId: voteId, targetDate: before.targetDate, deadlineAt: before.deadlineAt },
           })
         }
 
@@ -291,5 +289,63 @@ export const useVoteStore = defineStore('votes', {
         this.loading = false
       }
     },
+
+    async deleteVote(voteId: ID) {
+      const session = useSessionStore()
+      if (!session.currentFamilyId) throw new Error('请先选择家庭')
+      if (!session.userId) throw new Error('未初始化用户信息')
+
+      this.loading = true
+      this.errorMessage = null
+      try {
+        await assertCanManageVotes(session.currentFamilyId, session.userId)
+        await voteRepo.deleteVote(session.currentFamilyId, voteId)
+
+        if (this.active?.id === voteId) this.active = null
+        await this.loadVotes()
+      } catch (error) {
+        this.errorMessage = error instanceof Error ? error.message : '操作失败'
+        throw error
+      } finally {
+        this.loading = false
+      }
+    },
+
+    async publishResultAndGeneratePlan(voteId: ID, dishIds: ID[]) {
+      const session = useSessionStore()
+      if (!session.currentFamilyId) throw new Error('请先选择家庭')
+      if (!session.userId) throw new Error('未初始化用户信息')
+
+      this.loading = true
+      this.errorMessage = null
+      try {
+        await assertCanManageVotes(session.currentFamilyId, session.userId)
+
+        const vote = await voteRepo.getVote(session.currentFamilyId, voteId)
+        if (!vote) throw new Error('未找到该投票')
+        if (vote.status !== 'CLOSED') throw new Error('投票尚未结束')
+
+        const allowedDishIds = new Set(vote.options.map((o) => o.dishId))
+        const picked = [...new Set(dishIds)].filter((id) => allowedDishIds.has(id))
+        if (picked.length <= 0) throw new Error('请至少选择 1 个候选菜品')
+
+        await dayRepo.setPlannedFromVote(session.currentFamilyId, vote.targetDate, { voteId: voteId, dishIds: picked })
+
+        await notifyAllFamilyMembers(session.currentFamilyId, {
+          type: 'VOTE_RESULT_PUBLISHED',
+          title: `投票结果已出炉：${vote.targetDate}`,
+          payload: { familyId: session.currentFamilyId, voteId: voteId, targetDate: vote.targetDate, dishIds: picked },
+        })
+
+        await this.loadVote(voteId)
+        await this.loadVotes()
+      } catch (error) {
+        this.errorMessage = error instanceof Error ? error.message : '操作失败'
+        throw error
+      } finally {
+        this.loading = false
+      }
+    },
   },
 })
+

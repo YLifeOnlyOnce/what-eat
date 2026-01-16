@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-import type { ID } from '../../domain/models'
+import type { ID, ISODate } from '../../domain/models'
 import EmptyState from '../ui/EmptyState.vue'
 import { useDishRatingsStore } from '../../stores/dishRatings'
 import { useSessionStore } from '../../stores/session'
@@ -12,6 +12,7 @@ const props = defineProps<{
   dishId: ID | null
   dishName?: string
   dayDishId?: ID | null
+  date?: ISODate | null
 }>()
 
 const emit = defineEmits<{
@@ -36,7 +37,7 @@ function resetForm() {
 
 async function loadMyRating() {
   localError.value = null
-  if (!props.dishId) {
+  if (!props.dishId || !props.dayDishId || !props.date) {
     resetForm()
     return
   }
@@ -48,7 +49,7 @@ async function loadMyRating() {
     return
   }
 
-  const my = ratings.getMyDishRating(props.dishId, session.userId)
+  const my = ratings.getMyCookedDishRating(props.dayDishId, session.userId)
   stars.value = my?.stars ?? null
   comment.value = my?.comment ?? ''
 }
@@ -62,7 +63,7 @@ watch(
 )
 
 watch(
-  () => props.dishId,
+  () => [props.dishId, props.dayDishId, props.date],
   async () => {
     if (!props.open) return
     await loadMyRating()
@@ -80,11 +81,17 @@ async function onSave() {
     return
   }
 
+  if (!props.dayDishId || !props.date) {
+    localError.value = '请先选择一条做菜记录'
+    return
+  }
+
   await ratings.setMyRating({
     dishId: props.dishId,
+    dayDishId: props.dayDishId!,
+    date: props.date!,
     stars: stars.value,
     comment: comment.value,
-    dayDishId: props.dayDishId ?? undefined,
   })
   emit('saved')
   emit('close')
@@ -92,12 +99,12 @@ async function onSave() {
 
 async function onClear() {
   localError.value = null
-  if (!props.dishId) return
+  if (!props.dayDishId) return
 
-  const ok = window.confirm('确认清除我对该菜品的评分吗？')
+  const ok = window.confirm('确认清除我对该次做菜的评分吗？')
   if (!ok) return
 
-  await ratings.removeMyRating(props.dishId)
+  await ratings.removeMyRating(props.dayDishId)
   emit('saved')
   emit('close')
 }
@@ -113,7 +120,7 @@ async function onClear() {
 
       <div class="content">
         <div class="dishName">{{ resolvedDishName }}</div>
-        <div class="hint">每道菜每人一份评分，可随时修改；不需要审批。</div>
+        <div class="hint">每次做菜每人一份评分，可随时修改；不需要审批。</div>
 
         <EmptyState
           v-if="!session.currentFamilyId"

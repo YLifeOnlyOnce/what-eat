@@ -1,5 +1,5 @@
 import type { ID, ISODate, ISODateTime, Vote, VoteBallot, VoteOption, VoteStatus } from '../../domain/models'
-import { readJson, writeJson } from '../storage/storage'
+import { readJson, removeKey, writeJson } from '../storage/storage'
 import { STORAGE_KEYS } from '../storage/constants'
 
 type VoteRecord = Vote & { options: VoteOption[] }
@@ -86,6 +86,15 @@ export const voteRepo = {
   async getVote(familyId: ID, voteId: ID): Promise<VoteRecord | null> {
     const votes = readVotes(familyId)
     return votes.find((v) => v.id === voteId) ?? null
+  },
+
+  async deleteVote(familyId: ID, voteId: ID): Promise<void> {
+    const votes = readVotes(familyId)
+    const next = votes.filter((v) => v.id !== voteId)
+    if (next.length === votes.length) throw new Error('未找到该投票')
+    writeVotes(familyId, next)
+    // Ballots are vote-scoped; delete them as well to avoid leaving orphaned storage.
+    removeKey(STORAGE_KEYS.voteBallots(voteId))
   },
 
   async createVote(

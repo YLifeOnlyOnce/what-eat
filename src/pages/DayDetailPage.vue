@@ -8,6 +8,7 @@ import StarRating from '../components/ratings/StarRating.vue'
 import AppCard from '../components/ui/AppCard.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
 import UserAvatar from '../components/ui/UserAvatar.vue'
+import { useUserLabel } from '../composables/useUserLabel'
 import type { DayDish, DayRecord, Dish, ID, ISODate } from '../domain/models'
 import { dishRepo } from '../services/repositories/dishRepo'
 import { useDaysStore } from '../stores/days'
@@ -24,6 +25,7 @@ const session = useSessionStore()
 const families = useFamilyStore()
 const days = useDaysStore()
 const dishRatings = useDishRatingsStore()
+const { label: userLabel, ensureLoaded: ensureUserLabelsLoaded } = useUserLabel()
 
 const parsedDate = computed(() => {
   const match = /^\d{4}-\d{2}-\d{2}$/.test(props.date) ? (props.date as ISODate) : null
@@ -46,6 +48,7 @@ const ratingOpen = ref(false)
 const ratingDishId = ref<ID | null>(null)
 const ratingDayDishId = ref<ID | null>(null)
 const ratingDishName = ref<string | undefined>(undefined)
+const ratingDate = ref<ISODate | null>(null)
 
 const monthKey = computed(() => (parsedDate.value ? parsedDate.value.slice(0, 7) : null))
 
@@ -58,7 +61,8 @@ const planned = computed(() => record.value?.planned ?? [])
 const cooked = computed(() => record.value?.cooked ?? [])
 const hasVotePlan = computed(() => !!record.value?.votePlanSourceVoteId)
 const votePlanVoteId = computed(() => record.value?.votePlanSourceVoteId ?? null)
-const votePlanAdjusted = computed(() => !!record.value?.votePlanAdjusted)
+// UI 已确认不展示“是否微调”状态，但保留数据字段以备后续追溯/统计。
+const votePlanAdjusted = computed(() => false)
 
 const members = computed(() => {
   if (!session.currentFamilyId) return []
@@ -80,35 +84,20 @@ function plannedSourceLabel(d: DayDish): string {
 
 function cooksLabel(userIds?: ID[]): string {
   if (!userIds || userIds.length === 0) return '未标记'
-  return userIds.map(userLabel).join('、')
+  return userIds.map((id) => userLabel(id)).join('、')
 }
 
-function shortUserId(userId: ID): string {
-  if (userId.length <= 8) return userId
-  return `${userId.slice(0, 4)}…${userId.slice(-2)}`
-}
 
-const memberLabelById = computed<Record<ID, string>>(() => {
-  const map: Record<ID, string> = {}
-  for (const m of members.value) {
-    map[m.userId] = m.userId === session.userId ? `${shortUserId(m.userId)}(我)` : shortUserId(m.userId)
-  }
-  return map
-})
-
-function userLabel(userId: ID): string {
-  return memberLabelById.value[userId] ?? shortUserId(userId)
-}
-
-function myStars(dishId: ID): number | null {
+function myStars(dayDishId: ID): number | null {
   if (!session.userId) return null
-  return dishRatings.getMyDishRating(dishId, session.userId)?.stars ?? null
+  return dishRatings.getMyCookedDishRating(dayDishId, session.userId)?.stars ?? null
 }
 
 function ratingSummaryLabel(dishId: ID): string {
   const summary = dishRatings.getDishSummary(dishId)
   if (!summary.avgStars) return '暂无评分'
-  return `均分 ${summary.avgStars.toFixed(1)}（${summary.count}人）`
+  // 评分“按次”统计：count 表示评分次数（不是评分人数）。
+  return `均分 ${summary.avgStars.toFixed(1)}（${summary.count}次）`
 }
 
 async function ensureMonthLoaded() {
@@ -141,9 +130,13 @@ function openPicker(mode: 'PLANNED' | 'COOKED') {
 }
 
 function openRating(d: DayDish) {
+  // 评分只对 cooked 开放
+  if (d.type !== 'COOKED') return
+  if (!parsedDate.value) return
   ratingDishId.value = d.dishId
   ratingDayDishId.value = d.id
   ratingDishName.value = dishName(d.dishId)
+  ratingDate.value = parsedDate.value
   ratingOpen.value = true
 }
 
@@ -201,6 +194,7 @@ watch(
     if (!familyId) return
     await families.loadMyFamilies()
     await families.loadMembers(familyId)
+    await ensureUserLabelsLoaded(members.value.map((m) => m.userId), familyId)
     await ensureMonthLoaded()
     await dishRatings.ensureLoaded(familyId)
     await refreshNewDishes()
@@ -341,7 +335,7 @@ onMounted(async () => {
             </div>
 
             <div class="ratingLine">
-              <StarRating :model-value="myStars(d.dishId)" readonly size="sm" />
+              <StarRating :model-value="myStars(d.id)" readonly size="sm" />
               <span class="mini muted">{{ ratingSummaryLabel(d.dishId) }}</span>
             </div>
 
@@ -355,7 +349,7 @@ onMounted(async () => {
                   type="button"
                   :class="{ active: d.cookedByUserIds?.includes(m.userId) }"
                   @click="toggleCooker(d.id, m.userId)"
-                  :title="m.userId"
+                  :title="userLabel(m.userId)"
                 >
                   <UserAvatar :user-id="m.userId" :size="20" />
                   <span class="cookChipLabel">{{ userLabel(m.userId) }}</span>
@@ -366,7 +360,7 @@ onMounted(async () => {
 
             <div class="actions">
               <button class="btn ghost" type="button" @click="openRating(d)">
-                {{ myStars(d.dishId) ? '修改评分' : '去评分' }}
+                {{ myStars(d.id) ? '修改评分' : '去评分' }}
               </button>
               <button class="btn danger" type="button" @click="onRemoveCooked(d.id)">删除</button>
             </div>
@@ -409,6 +403,7 @@ onMounted(async () => {
       :dish-id="ratingDishId"
       :dish-name="ratingDishName"
       :day-dish-id="ratingDayDishId"
+      :date="ratingDate"
       @close="ratingOpen = false"
       @saved="ratingOpen = false"
     />

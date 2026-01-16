@@ -22,7 +22,9 @@ const currentFamily = computed(() => {
   if (!session.currentFamilyId) return null
   return families.myFamilies.find((f) => f.id === session.currentFamilyId) ?? null
 })
-const canCreate = computed(() => currentFamily.value?.myRole === 'OWNER' || currentFamily.value?.myRole === 'ADMIN')
+
+// 家庭成员都可以发起投票；如果用户已被移出当前家庭，currentFamily 会为空。
+const canCreate = computed(() => !!currentFamily.value)
 
 const targetDate = ref<ISODate>(toLocalISODate(new Date()))
 const deadlineLocal = ref('')
@@ -112,21 +114,21 @@ if (!deadlineLocal.value) deadlineLocal.value = defaultDeadline()
       <div class="title">发起投票</div>
     </header>
 
-    <AppCard title="配置" subtitle="投票结束后可一键生成某天的计划菜（source=vote）。">
+    <AppCard title="配置" subtitle="投票结束后可发布结果并生成某天的计划菜（source=vote）。">
       <EmptyState
         v-if="!canUse"
         title="请先选择家庭"
         description="投票属于家庭域，选择家庭后才能发起投票。"
         action-text="去选择家庭"
-        @action="router.push('/')"
+        @action="router.push('/families')"
       />
 
       <EmptyState
         v-else-if="!canCreate"
-        title="暂无权限"
-        :description="`仅 Owner/Admin 可发起投票（当前为 ${currentFamily?.myRole ?? '未知'}）。`"
-        action-text="返回"
-        @action="router.back()"
+        title="当前家庭不可用"
+        description="你可能已被移出该家庭，请重新选择家庭后再发起投票。"
+        action-text="去选择家庭"
+        @action="router.push('/families')"
       />
 
       <div v-else class="form">
@@ -138,14 +140,14 @@ if (!deadlineLocal.value) deadlineLocal.value = defaultDeadline()
         <label class="field">
           <div class="label">截止时间</div>
           <input v-model="deadlineLocal" class="input" type="datetime-local" />
-          <div class="hint">到点后投票会自动结束，也可以在详情页手动结束并生成计划菜。</div>
+          <div class="hint">到点后投票会自动截止；也可以在详情页由 Owner/Admin 手动结束并发布结果生成计划菜。</div>
         </label>
       </div>
     </AppCard>
 
     <AppCard title="候选菜品" subtitle="至少选择 2 个；从菜品库选择（仅启用中的菜品可作为候选）。">
       <div v-if="canUse && canCreate" class="section">
-        <button class="addBtn" type="button" @click="pickerOpen = true">＋ 添加候选菜品</button>
+        <button class="addBtn" type="button" @click="pickerOpen = true">+ 添加候选菜品</button>
 
         <div v-if="selectedDishes.length === 0" class="placeholder">还没有候选菜品</div>
 
@@ -352,3 +354,4 @@ if (!deadlineLocal.value) deadlineLocal.value = defaultDeadline()
   opacity: 0.55;
 }
 </style>
+

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 
 import type { DayDishSource, DayRecord, ID, ISODate } from '../domain/models'
 import { dayRepo } from '../services/repositories/dayRepo'
+import { useDishRatingsStore } from './dishRatings'
 import { useSessionStore } from './session'
 
 export const useDaysStore = defineStore('days', {
@@ -120,6 +121,8 @@ export const useDaysStore = defineStore('days', {
       this.errorMessage = null
       try {
         const updated = await dayRepo.removeCookedDish(session.currentFamilyId, date, dayDishId)
+        const ratings = useDishRatingsStore()
+        await ratings.removeRatingsByDayDishId(dayDishId)
         if (updated) this.upsertLocalRecord(updated)
         else this.removeLocalRecord(date)
       } catch (error) {
@@ -165,4 +168,3 @@ export const useDaysStore = defineStore('days', {
     },
   },
 })
-

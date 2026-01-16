@@ -120,6 +120,12 @@ export const familyRepo = {
     }
   },
 
+  async removeFamilyFromUser(userId: ID, familyId: ID): Promise<void> {
+    const familiesByUser = readFamiliesByUser(userId)
+    const next = familiesByUser.familyIds.filter((id) => id !== familyId)
+    writeFamiliesByUser(userId, { familyIds: next })
+  },
+
   async addMember(familyId: ID, userId: ID, role: FamilyRole): Promise<void> {
     const members = readMembers(familyId)
     if (members.some((m) => m.userId === userId)) return
@@ -131,5 +137,11 @@ export const familyRepo = {
       joinedAt: new Date().toISOString(),
     })
     writeMembers(familyId, members)
+  },
+
+  async removeMember(familyId: ID, userId: ID): Promise<void> {
+    const members = readMembers(familyId)
+    const next = members.filter((m) => m.userId !== userId)
+    writeMembers(familyId, next)
   },
 }

@@ -20,7 +20,8 @@ const currentFamily = computed(() => {
   return families.myFamilies.find((f) => f.id === session.currentFamilyId) ?? null
 })
 
-const canCreate = computed(() => currentFamily.value?.myRole === 'OWNER' || currentFamily.value?.myRole === 'ADMIN')
+// 家庭成员均可发起投票；如果用户被移出家庭，currentFamily 会为空（但 session.currentFamilyId 可能仍有值）。
+const canCreate = computed(() => !!currentFamily.value)
 
 function statusText(status: 'OPEN' | 'CLOSED') {
   return status === 'OPEN' ? '进行中' : '已结束'
@@ -50,7 +51,7 @@ onMounted(async () => {
       <div class="titleRow">
         <div class="title">投票</div>
         <button class="addBtn" type="button" :disabled="!canUse || !canCreate" @click="router.push('/votes/new')">
-          ＋ 发起
+          + 发起
         </button>
       </div>
       <div class="sub">用于生成“计划菜（source=vote）”，生成后仍允许在日详情里手动微调并保留来源。</div>
@@ -62,30 +63,44 @@ onMounted(async () => {
         title="请先选择家庭"
         description="投票属于家庭域，选择家庭后才能查看/发起投票。"
         action-text="去选择家庭"
-        @action="router.push('/')"
+        @action="router.push('/families')"
+      />
+
+      <EmptyState
+        v-else-if="!canCreate"
+        title="当前家庭不可用"
+        description="你可能已被移出该家庭，请重新选择家庭后再查看/发起投票。"
+        action-text="去选择家庭"
+        @action="router.push('/families')"
       />
 
       <div v-else class="content">
         <div v-if="votes.errorMessage" class="error">{{ votes.errorMessage }}</div>
-        <div v-if="!canCreate" class="hint">提示：仅 Owner/Admin 可发起投票（当前为 {{ currentFamily?.myRole ?? '未知' }}）。</div>
-        <div v-if="votes.loading" class="placeholder">加载中…</div>
+        <div class="hint">提示：家庭成员均可发起投票；结束投票/发布结果仍由 Owner/Admin 操作。</div>
+        <div v-if="votes.loading" class="placeholder">加载中...</div>
 
         <EmptyState
           v-else-if="votes.items.length === 0"
           title="还没有投票"
           description="可以先发起一个投票来决定某天吃什么。"
-          :action-text="canCreate ? '发起投票' : undefined"
+          action-text="发起投票"
           @action="router.push('/votes/new')"
         />
 
         <div v-else class="list">
-          <button v-for="v in votes.items" :key="v.id" class="voteCard" type="button" @click="router.push(`/votes/${v.id}`)">
+          <button
+            v-for="v in votes.items"
+            :key="v.id"
+            class="voteCard"
+            type="button"
+            @click="router.push(`/votes/${v.id}`)"
+          >
             <div class="row">
               <div class="name">{{ isoDateToLabel(v.targetDate) }}</div>
               <span class="tag" :class="{ open: v.status === 'OPEN' }">{{ statusText(v.status) }}</span>
             </div>
             <div class="mini muted">截止：{{ v.deadlineAt }}</div>
-            <div class="mini">候选：{{ v.options.length }} 个 · 已投：{{ v.myBallot ? '是' : '否' }}</div>
+            <div class="mini">候选：{{ v.options.length }} · 已投：{{ v.myBallot ? '是' : '否' }}</div>
           </button>
         </div>
       </div>

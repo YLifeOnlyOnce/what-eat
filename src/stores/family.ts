@@ -24,6 +24,12 @@ export const useFamilyStore = defineStore('family', {
       this.errorMessage = null
       try {
         this.myFamilies = await familyRepo.listMyFamilies(session.userId)
+
+        // If current family is no longer in "my families" (e.g. removed by admin),
+        // clear it to avoid the UI being stuck in an invalid context.
+        if (session.currentFamilyId && !this.myFamilies.some((f) => f.id === session.currentFamilyId)) {
+          await session.switchFamily(null)
+        }
       } catch (error) {
         this.errorMessage = error instanceof Error ? error.message : '加载失败'
       } finally {
@@ -117,7 +123,7 @@ export const useFamilyStore = defineStore('family', {
       const session = useSessionStore()
       if (!session.userId) throw new Error('未初始化用户信息')
 
-      const me = this.myFamilies.find((f) => f.id === familyId)
+      const me = this.myFamilies.find((f) => f.id === familyId) ?? null
       if (!me || (me.myRole !== 'OWNER' && me.myRole !== 'ADMIN')) throw new Error('无权限审批')
 
       const updated = await joinRequestRepo.setStatus(familyId, requestId, 'APPROVED')
@@ -139,7 +145,7 @@ export const useFamilyStore = defineStore('family', {
       const session = useSessionStore()
       if (!session.userId) throw new Error('未初始化用户信息')
 
-      const me = this.myFamilies.find((f) => f.id === familyId)
+      const me = this.myFamilies.find((f) => f.id === familyId) ?? null
       if (!me || (me.myRole !== 'OWNER' && me.myRole !== 'ADMIN')) throw new Error('无权限审批')
 
       const updated = await joinRequestRepo.setStatus(familyId, requestId, 'REJECTED')
@@ -152,6 +158,59 @@ export const useFamilyStore = defineStore('family', {
       })
 
       await this.loadJoinRequests(familyId)
+    },
+
+    /**
+     * 成员自助退出家庭。
+     * v0.1 原型暂不支持“转让创建者/解散家庭”，为避免数据不可控，这里禁止 OWNER 退出。
+     */
+    async leaveFamily(familyId: ID) {
+      const session = useSessionStore()
+      if (!session.userId) throw new Error('未初始化用户信息')
+
+      const members = await familyRepo.listMembers(familyId)
+      const me = members.find((m) => m.userId === session.userId) ?? null
+      if (!me) return
+      if (me.role === 'OWNER') throw new Error('创建者暂不支持退出家庭（后续支持转让/解散）')
+
+      await familyRepo.removeMember(familyId, session.userId)
+      await familyRepo.removeFamilyFromUser(session.userId, familyId)
+
+      if (session.currentFamilyId === familyId) {
+        await session.switchFamily(null)
+      }
+
+      await this.loadMyFamilies()
+      await this.loadMembers(familyId)
+    },
+
+    /**
+     * 管理员/创建者移出成员。
+     * 这会把目标用户从成员列表移除，并从目标用户的“我的家庭列表”里移除该家庭。
+     */
+    async removeMember(familyId: ID, targetUserId: ID) {
+      const session = useSessionStore()
+      if (!session.userId) throw new Error('未初始化用户信息')
+
+      const me = this.myFamilies.find((f) => f.id === familyId) ?? null
+      if (!me || (me.myRole !== 'OWNER' && me.myRole !== 'ADMIN')) throw new Error('无权限移出成员')
+      if (targetUserId === session.userId) throw new Error('请使用“退出家庭”')
+
+      const members = await familyRepo.listMembers(familyId)
+      const target = members.find((m) => m.userId === targetUserId) ?? null
+      if (!target) return
+      if (target.role === 'OWNER') throw new Error('不能移出创建者')
+
+      // v0.1：避免“管理员互相移出/移出管理员”导致管理权混乱。
+      if (me.myRole === 'ADMIN' && target.role !== 'MEMBER') {
+        throw new Error('管理员只能移出普通成员')
+      }
+
+      await familyRepo.removeMember(familyId, targetUserId)
+      await familyRepo.removeFamilyFromUser(targetUserId, familyId)
+
+      await this.loadMembers(familyId)
+      await this.loadMyFamilies()
     },
   },
 })

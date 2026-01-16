@@ -35,7 +35,7 @@ function openDish(dishId: ID) {
 function ratingText(dishId: ID): string {
   const summary = dishRatings.getDishSummary(dishId)
   if (summary.count <= 0 || summary.avgStars === null) return '★ -'
-  return `★ ${summary.avgStars.toFixed(1)} (${summary.count})`
+  return `★ ${summary.avgStars.toFixed(1)} (${summary.count}次)`
 }
 
 let keywordTimer: number | null = null

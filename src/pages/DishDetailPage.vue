@@ -4,8 +4,8 @@ import { useRouter } from 'vue-router'
 
 import AppCard from '../components/ui/AppCard.vue'
 import EmptyState from '../components/ui/EmptyState.vue'
-import DishRatingSheet from '../components/ratings/DishRatingSheet.vue'
 import StarRating from '../components/ratings/StarRating.vue'
+import { useUserLabel } from '../composables/useUserLabel'
 import type { Dish, DishCategory, DishStatus, ID } from '../domain/models'
 import { isCreatedToday } from '../utils/date'
 import { useDishesStore } from '../stores/dishes'
@@ -18,13 +18,14 @@ const router = useRouter()
 const session = useSessionStore()
 const dishes = useDishesStore()
 const dishRatings = useDishRatingsStore()
+const { label: userLabel, ensureLoaded: ensureUserLabelsLoaded } = useUserLabel()
 
 const loading = ref(false)
 const errorMessage = ref<string | null>(null)
 const dish = ref<Dish | null>(null)
-const ratingOpen = ref(false)
 
 const canUse = computed(() => !!session.currentFamilyId)
+
 
 function categoryLabel(category: DishCategory) {
   if (category === 'MEAT') return '荤菜'
@@ -44,10 +45,10 @@ const ratingSummary = computed(() => {
   return dishRatings.getDishSummary(dish.value.id)
 })
 
-const myRating = computed(() => {
-  if (!dish.value) return null
-  if (!session.userId) return null
-  return dishRatings.getMyDishRating(dish.value.id, session.userId)
+const dishRatingItems = computed(() => {
+  if (!dish.value) return []
+  // 按最后一次更新时间倒序展示（越新的越靠前）。
+  return [...dishRatings.getDishRatings(dish.value.id)].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
 })
 
 async function loadDish() {
@@ -85,6 +86,7 @@ watch(
   async (familyId) => {
     if (!familyId) return
     await dishRatings.ensureLoaded(familyId)
+    await ensureUserLabelsLoaded(dishRatings.getDishRatings(props.dishId).map((r) => r.userId), familyId)
     await loadDish()
   },
   { immediate: true }
@@ -93,6 +95,7 @@ watch(
 onMounted(async () => {
   if (!session.currentFamilyId) return
   await dishRatings.ensureLoaded(session.currentFamilyId)
+  await ensureUserLabelsLoaded(dishRatings.getDishRatings(props.dishId).map((r) => r.userId), session.currentFamilyId)
   await loadDish()
 })
 </script>
@@ -165,7 +168,7 @@ onMounted(async () => {
       </div>
     </AppCard>
 
-    <AppCard title="评分" subtitle="菜品维度评分：均分 + 人数 + 我的评分。">
+    <AppCard title="评分" subtitle="按次评分：均分 + 次数 + 评分记录列表（只读展示）。">
       <div v-if="!dish" class="placeholder">请先选择菜品</div>
 
       <div v-else class="rating">
@@ -174,23 +177,23 @@ onMounted(async () => {
           <span class="v">{{ ratingSummary?.avgStars ? ratingSummary.avgStars.toFixed(1) : '-' }}</span>
         </div>
         <div class="line">
-          <span class="k">评分人数</span>
-          <span class="v">{{ ratingSummary?.count ?? 0 }} 人</span>
+          <span class="k">评分次数</span>
+          <span class="v">{{ ratingSummary?.count ?? 0 }} 次</span>
         </div>
 
-        <div class="mine">
-          <span class="k">我的评分</span>
-          <span class="v">
-            <StarRating :model-value="myRating?.stars ?? null" readonly size="sm" />
-          </span>
-        </div>
-        <div v-if="myRating?.comment" class="comment">“{{ myRating.comment }}”</div>
-        <div v-else class="comment muted">暂无评价</div>
+        <div class="ratingList">
+          <div v-if="dishRatingItems.length === 0" class="comment muted">暂无评分记录</div>
 
-        <div class="ratingActions">
-          <button class="btn" type="button" :disabled="!dish" @click="ratingOpen = true">
-            {{ myRating ? '修改评分' : '去评分' }}
-          </button>
+          <div v-else class="list">
+            <div v-for="r in dishRatingItems" :key="r.id" class="item">
+              <div class="row">
+                <StarRating :model-value="r.stars" readonly size="sm" />
+                <span class="mini muted">{{ r.date }} · {{ userLabel(r.userId) }}</span>
+              </div>
+              <div v-if="r.comment" class="comment">“{{ r.comment }}”</div>
+              <div v-else class="comment muted">（无评价）</div>
+            </div>
+          </div>
         </div>
       </div>
     </AppCard>
@@ -213,13 +216,6 @@ onMounted(async () => {
       </div>
     </AppCard>
 
-    <DishRatingSheet
-      :open="ratingOpen"
-      :dish-id="dish?.id ?? null"
-      :dish-name="dish?.name"
-      @close="ratingOpen = false"
-      @saved="ratingOpen = false"
-    />
   </div>
 </template>
 
@@ -378,6 +374,41 @@ onMounted(async () => {
 .rating {
   display: grid;
   gap: 10px;
+}
+
+.ratingList {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--card-border);
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+}
+
+.item {
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: rgba(255, 255, 255, 0.65);
+  padding: 10px 12px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.mini {
+  font-size: 12px;
+  color: var(--text-1);
+}
+
+.mini.muted {
+  color: var(--text-2);
 }
 
 .mine {

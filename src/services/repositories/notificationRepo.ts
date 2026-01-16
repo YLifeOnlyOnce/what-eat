@@ -9,7 +9,14 @@ function newId(prefix: string): ID {
 function readNotifications(userId: ID): Notification[] {
   const existing = readJson<Notification[]>(STORAGE_KEYS.notifications(userId))
   if (!existing || !Array.isArray(existing)) return []
-  return existing.filter((n) => n && typeof n.id === 'string' && typeof n.title === 'string') as Notification[]
+  const filtered = existing.filter((n) => n && typeof n.id === 'string' && typeof n.title === 'string') as Array<
+    Notification & { deletedAt?: unknown }
+  >
+  // Backward-compatible normalization: older data might not have deletedAt.
+  return filtered.map((n) => ({
+    ...n,
+    deletedAt: typeof n.deletedAt === 'string' ? n.deletedAt : null,
+  }))
 }
 
 function writeNotifications(userId: ID, items: Notification[]): void {
@@ -18,22 +25,45 @@ function writeNotifications(userId: ID, items: Notification[]): void {
 
 export const notificationRepo = {
   async listNotifications(userId: ID, query?: { status?: 'UNREAD' | 'ALL' }): Promise<Notification[]> {
-    const items = readNotifications(userId)
+    const items = readNotifications(userId).filter((n) => !n.deletedAt)
     const status = query?.status ?? 'ALL'
     const filtered = status === 'UNREAD' ? items.filter((n) => !n.readAt) : items
     return filtered.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
   },
 
   async getUnreadCount(userId: ID): Promise<number> {
-    return readNotifications(userId).filter((n) => !n.readAt).length
+    return readNotifications(userId).filter((n) => !n.deletedAt && !n.readAt).length
   },
 
   async markAsRead(userId: ID, notificationId: ID): Promise<void> {
     const items = readNotifications(userId)
     const next = items.map((n) => {
       if (n.id !== notificationId) return n
+      if (n.deletedAt) return n
       if (n.readAt) return n
       return { ...n, readAt: new Date().toISOString() }
+    })
+    writeNotifications(userId, next)
+  },
+
+  async deleteNotification(userId: ID, notificationId: ID): Promise<void> {
+    const items = readNotifications(userId)
+    const now = new Date().toISOString()
+    const next = items.map((n) => {
+      if (n.id !== notificationId) return n
+      if (n.deletedAt) return n
+      return { ...n, deletedAt: now }
+    })
+    writeNotifications(userId, next)
+  },
+
+  async deleteAllRead(userId: ID): Promise<void> {
+    const items = readNotifications(userId)
+    const now = new Date().toISOString()
+    const next = items.map((n) => {
+      if (n.deletedAt) return n
+      if (!n.readAt) return n
+      return { ...n, deletedAt: now }
     })
     writeNotifications(userId, next)
   },
@@ -47,6 +77,7 @@ export const notificationRepo = {
       title: input.title,
       createdAt: now,
       readAt: null,
+      deletedAt: null,
       payload: input.payload,
     }
 
@@ -56,4 +87,3 @@ export const notificationRepo = {
     return notification
   },
 }
-

@@ -7,7 +7,6 @@ import EmptyState from '../components/ui/EmptyState.vue'
 import type { Dish, ID, ISODate } from '../domain/models'
 import { dishRepo } from '../services/repositories/dishRepo'
 import { useDaysStore } from '../stores/days'
-import { useDishRatingsStore } from '../stores/dishRatings'
 import { useFamilyStore } from '../stores/family'
 import { useSessionStore } from '../stores/session'
 import { getMonthGrid, shiftYearMonth, toYearMonth, weekdayLabels, yearMonthToLabel } from '../utils/calendar'
@@ -17,7 +16,6 @@ const router = useRouter()
 const session = useSessionStore()
 const families = useFamilyStore()
 const days = useDaysStore()
-const dishRatings = useDishRatingsStore()
 
 const month = ref(toYearMonth(new Date()))
 
@@ -46,7 +44,6 @@ const recordByDate = computed(() => {
       cookedDishIds: ID[]
       plannedDishIds: ID[]
       votePlanSourceVoteId?: ID
-      votePlanAdjusted?: boolean
     }
   > = {}
   for (const record of days.records) {
@@ -56,7 +53,6 @@ const recordByDate = computed(() => {
       cookedDishIds: record.cooked.map((d) => d.dishId),
       plannedDishIds: record.planned.map((d) => d.dishId),
       votePlanSourceVoteId: record.votePlanSourceVoteId,
-      votePlanAdjusted: record.votePlanAdjusted,
     }
   }
   return map
@@ -97,16 +93,6 @@ function previewDishIds(date: ISODate, limit = 2): { ids: ID[]; more: number } {
   return { ids, more }
 }
 
-function ratingText(date: ISODate): string | null {
-  const summary = recordByDate.value[date]
-  if (!summary) return null
-  const topDishId = summary.cookedDishIds[0] ?? summary.plannedDishIds[0]
-  if (!topDishId) return null
-  const r = dishRatings.getDishSummary(topDishId)
-  if (!r || r.count <= 0 || r.avgStars === null) return null
-  return `\u2605 ${r.avgStars.toFixed(1)} (${r.count})`
-}
-
 function cookedCount(date: ISODate): number {
   return recordByDate.value[date]?.cookedCount ?? 0
 }
@@ -117,10 +103,6 @@ function plannedCount(date: ISODate): number {
 
 function hasVotePlan(date: ISODate): boolean {
   return !!recordByDate.value[date]?.votePlanSourceVoteId
-}
-
-function isVotePlanAdjusted(date: ISODate): boolean {
-  return !!recordByDate.value[date]?.votePlanAdjusted
 }
 
 const monthStats = computed(() => {
@@ -168,25 +150,14 @@ function goToday() {
   router.push(`/calendar/${today}`)
 }
 
-function goFamily() {
-  if (!session.currentFamilyId) return
-  router.push(`/family/${session.currentFamilyId}`)
-}
-
-function goVotes() {
-  router.push('/votes')
-}
-
 watch(
   () => session.currentFamilyId,
   async (familyId) => {
     days.reset()
-    dishRatings.reset()
     dishById.value = {}
     allDishes.value = []
     newDishDatesInMonth.value = new Set()
     if (!familyId) return
-    await dishRatings.ensureLoaded(familyId)
     await refresh()
     await loadDishIndex(familyId)
   },
@@ -215,8 +186,8 @@ onMounted(async () => {
       <div class="titleRow">
         <div class="title">日历</div>
         <div class="headerActions">
-          <button class="ghost" type="button" :disabled="!canUse" @click="goVotes">投票</button>
-          <button class="ghost" type="button" :disabled="!canUse" @click="goFamily">家庭</button>
+          <!-- <button class="ghost" type="button" :disabled="!canUse" @click="goVotes">投票</button> -->
+          <!-- <button class="ghost" type="button" :disabled="!canUse" @click="goFamily">家庭</button> -->
           <button class="ghost" type="button" :disabled="!canUse" @click="goToday">今天</button>
         </div>
       </div>
@@ -284,6 +255,8 @@ onMounted(async () => {
                 </div>
               </div>
 
+              <!-- legacy chipRow (kept for reference; not displayed) -->
+              <!--
               <div class="chipRow">
                 <span v-if="cookedCount(cell.date) > 0" class="miniChip cooked">实 {{ cookedCount(cell.date) }}</span>
                 <span v-if="plannedCount(cell.date) > 0" class="miniChip planned">计 {{ plannedCount(cell.date) }}</span>
@@ -291,9 +264,13 @@ onMounted(async () => {
                 <span v-if="isVotePlanAdjusted(cell.date)" class="miniChip adjusted">已调整</span>
                 <span v-if="cookedCount(cell.date) + plannedCount(cell.date) <= 0" class="miniChip muted">未记录</span>
               </div>
+              -->
 
-              <div v-if="ratingText(cell.date)" class="metaRow">
-                <span class="metaText">{{ ratingText(cell.date) }}</span>
+              <div class="chipRow">
+                <span v-if="cookedCount(cell.date) > 0" class="miniChip cooked">&#20570;{{ cookedCount(cell.date) }}</span>
+                <span v-if="plannedCount(cell.date) > 0" class="miniChip planned">&#35745;{{ plannedCount(cell.date) }}</span>
+                <span v-if="hasVotePlan(cell.date)" class="miniChip vote">&#25237;&#31080;</span>
+                <span v-if="cookedCount(cell.date) + plannedCount(cell.date) <= 0" class="miniChip muted">&#26410;&#35760;&#24405;</span>
               </div>
 
               <div v-if="newDishDatesInMonth.has(cell.date)" class="newRow">
